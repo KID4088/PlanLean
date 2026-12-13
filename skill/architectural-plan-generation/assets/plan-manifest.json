@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "purpose": null,
+    "baseline_files": [],
+    "units": null,
+    "tolerance_in_model_units": null,
+    "coordinate_system": {"origin": null, "north_basis": null, "control_points": []},
+    "protected_content": []
+  },
+  "sheets": [
+    {
+      "id": null,
+      "type": null,
+      "title": null,
+      "authoritative_inputs": [],
+      "inherited_manual_edits": [],
+      "floor_elevation": null,
+      "cut_planes": [],
+      "view_direction": null,
+      "projection_rules": {},
+      "source_to_drawing_transform": null,
+      "included_regions": [],
+      "changed_entities_or_regions": [],
+      "layer_roles": {},
+      "interfaces_to_other_sheets": [],
+      "extraction_artifacts": [],
+      "plot": {"scale_denominator": null, "sheet_size_mm": null, "plot_window": null, "style": null},
+      "deliverables": [],
+      "checks": [
+        {
+          "id": null,
+          "status": "NOT_RUN",
+          "method": null,
+          "scope": null,
+          "expected": null,
+          "observed": null,
+          "evidence": [],
+          "limit_or_follow_up": null
+        }
+      ],
+      "acceptance": {"usable_as_revision_baseline": null, "ready_for_final_plot_delivery": null},
+      "unresolved": []
+    }
+  ],
+  "planlean_verification": {
+    "spec_file": null,
+    "overall_status": "NOT_RUN",
+    "theorems_qed": 0,
+    "theorems_total": 0,
+    "errors": 0,
+    "warnings": 0,
+    "waivers_applied": [],
+    "proof_certificate_json": null,
+    "proof_report_md": null,
+    "overlay_pngs": []
+  },
+  "work_packages": [],
+  "tool_versions": [],
+  "next_action": null
+}

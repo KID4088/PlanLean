@@ -1,0 +1,165 @@
+/-
+  PlanLean v1.0 — Formal Architectural Floor Plan Verification Specification
+  Inspired by Lean 4 dependent-type theorems, W3C BOT ontology, RCC8 spatial topology,
+  Solibri SOL/202·208·247·252 rulesets, and Medial-Axis/Morphological clearance analysis.
+
+  Usage:
+    python -B scripts/planlean_checker.py --spec assets/default_arch_rules.planlean \
+      --levels F1=01_F1.dxf F2=02_F2.dxf F3=03_F3.dxf --out-dir ./planlean_out
+-/
+
+spec StandardArchitecturalPlan where
+  units     := meters
+  tolerance := 0.05
+
+-- ============================================================================
+-- 1. Global Verification Parameters (Metric & Topological Thresholds)
+-- ============================================================================
+param wall_snap_tol           : Float := 0.12   -- Max endpoint snap tolerance for valid junction (m)
+param wall_gap_max            : Float := 1.05   -- Unclosed gap upper bound (above this = open passage) (m)
+param wall_overshoot_min      : Float := 0.06   -- Min protruding stub beyond junction to flag (m)
+param wall_overshoot_max      : Float := 0.70   -- Max stub length treated as overshoot (m)
+param wall_misalign_min       : Float := 0.03   -- Min collinear offset to flag misalignment (m)
+param wall_misalign_max       : Float := 0.35   -- Max collinear offset treated as accidental misalignment (m)
+param wall_min_isolated_len   : Float := 0.45   -- Min length to inspect as an isolated wall segment (m)
+param min_wall_pair_gap       : Float := 0.80   -- Facing parallel walls closer than this create unusable space (m)
+param min_wall_pair_overlap   : Float := 0.80   -- Minimum longitudinal overlap for close-wall trap (m)
+param min_room_area           : Float := 1.50   -- Minimum usable enclosed room area (m^2)
+param min_room_inscribed_diam : Float := 0.80   -- Minimum inscribed circle diameter for usable space (m)
+param min_door_width          : Float := 0.75   -- Minimum single door clear leaf width (m)
+param min_corridor_width      : Float := 1.20   -- Minimum continuous passable corridor width (m)
+param max_vertical_drift      : Float := 0.35   -- Max horizontal drift across floors for aligned cores (m)
+param only_up_stair_arrow     : Bool  := true   -- Enforce unified low->high "上" arrow convention
+
+-- ============================================================================
+-- 2. Layer-to-Semantic Ontology Bindings (Glob patterns, case-insensitive)
+-- ============================================================================
+bind Wall        := layers ["A-WALL-CUT", "A-PART-WALL", "A-CUT-WALL", "A-*-CUT-STRUCT", "A-WALL"]
+bind WallHatch   := layers ["A-WALL-FILL", "A-PART-FILL", "A-CUT-FILL", "A-*-CUT-FILL"]
+bind Glazing     := layers ["A-WIND-DBL", "A-GLAZ-DOUBLE", "A-*-CUT-GLASS", "A-CURTAIN*"]
+bind Column      := layers ["A-COL-CUT", "A-COL-FILL", "A-COLUMN*"]
+bind Door        := layers ["A-DOOR", "A-DOOR-ARC", "A-*-VIS-DOOR"]
+bind Stair       := layers ["A-STAIR", "A-STAIR-OUTLINE", "A-STAIR-VIS", "A-*-VIS-STAIR"]
+bind StairBreak  := layers ["A-STAIR-BREAK", "A-*-STAIR-BREAK"]
+bind StairArrow  := layers ["A-STAIR-ARROW", "A-*-STAIR-ARROW", "A-*-STAIR-TEXT"]
+bind Elevator    := layers ["A-ELEV*"]
+bind Railing     := layers ["A-RAIL*", "A-ROOF-RAIL"]
+bind Void        := layers ["A-VOID*", "A-*-VOID-SYM"]
+bind SlabEdge    := layers ["A-SLAB-EDGE", "A-VIS-ARCH"]
+bind RoomLabel   := layers ["A-ANNO-TEXT", "A-ANNO-ROOM", "A-ANNO-SUB", "A-TEXT*"]
+bind Ignore      := layers ["A-SITE-*", "A-DIM*", "A-ANNO-BORDER", "A-ANNO-TITLE", "A-ANNO-ELEV", "A-UPPER-PROJ", "A-*-OVERHEAD-DASH", "A-FIXTURE", "A-SEAT*", "A-VIS-SEAT", "A-COURT", "A-*-FURN-*", "A-WIND-MID", "A-CIRC-ARROW"]
+
+-- ============================================================================
+-- 3. Domain A — Circulation Continuity, Portal Grammar & Cross-Floor Access
+-- ============================================================================
+
+/-- Every door must connect two distinct valid spaces according to portal grammar,
+    have sufficient clear width, and swing without colliding into shafts/columns/walls. -/
+theorem door_portal_grammar [severity := error] :
+  ∀ f : Level, ∀ d : Door f,
+    ClearWidth d ≥ min_door_width ∧
+    ConnectsDistinctSpaces d ∧
+    AllowedPortalRoles d { (Room, Corridor), (StairLanding, Corridor), (Corridor, Corridor),
+                           (Exterior, Corridor), (Exterior, Room), (StairLanding, Exterior),
+                           (Room, Room) } ∧
+    ¬IntersectsSwing d (ElevatorShaft f) ∧
+    ¬IntersectsSwing d (Column f)
+by prove_door_topology(min_width := min_door_width)
+
+/-- Every usable enclosed room must possess at least one door/portal and be continuously
+    reachable via walkable space from an exterior entrance or vertical core. -/
+theorem room_continuous_accessibility [severity := error] :
+  ∀ f : Level, ∀ r : UsableRoom f,
+    HasPortal r ∧
+    ∃ p : WalkPath f, StartsAtEntryOrCore p ∧ EndsAt p r ∧ AvoidsObstacles p
+by prove_room_reachability
+
+/-- Walkable corridors must maintain continuous passable width without bottlenecks or
+    inadvertent barrier/railing lines cutting across passable thresholds. -/
+theorem corridor_unobstructed_continuity [severity := warning] :
+  ∀ f : Level, ∀ c : Corridor f,
+    MorphologicalClearWidth c ≥ min_corridor_width ∧
+    ¬CutByBarrierLine c
+by prove_corridor_clearance(min_width := min_corridor_width)
+
+/-- Stairs must align vertically across served floors, connect landings cleanly to
+    corridors/doors on every floor, follow TArch break-line rules (bottom=1, middle=2,
+    top=0, only "上"), and establish unbroken multi-floor reachability from 1F Exterior. -/
+theorem stair_and_multifloor_continuity [severity := error] :
+  ∀ s : StairCore,
+    VerticalAligned s (max_drift := max_vertical_drift) ∧
+    (∀ f ∈ s.served_floors,
+      LandingAccessible s f ∧
+      ValidTArchNotation s f (only_up := only_up_stair_arrow) ∧
+      NoStairCutHatch s f) ∧
+    MultiFloorReachableFromGround s
+by prove_stair_continuity(max_drift := max_vertical_drift, only_up := only_up_stair_arrow)
+
+-- ============================================================================
+-- 4. Domain B — Wall Continuity, Junction Alignment & Space Usability
+-- ============================================================================
+
+/-- Excluding waived architectural features (景墙/挡墙/特殊构造), no cut wall segment
+    may float in isolation disconnected from the structural/partition network. -/
+theorem wall_no_isolated_segments [severity := error] :
+  ∀ f : Level, ∀ w : WallSegment f,
+    ConnectedToNetwork w (snap_tol := wall_snap_tol) ∨ Waived w SpecialConstruct
+by prove_wall_no_isolated(snap_tol := wall_snap_tol, min_len := wall_min_isolated_len)
+
+/-- Every wall terminal end-cap must cleanly join another wall, column, glazing strip,
+    shaft, or door jamb; unintended narrow breaks (0.05..1.05 m) and open room corners
+    are prohibited. -/
+theorem wall_endpoint_continuity [severity := error] :
+  ∀ f : Level, ∀ w : WallSegment f, ∀ ep ∈ Endpoints w,
+    TerminatedAtStructureOrPortal ep (snap_tol := wall_snap_tol, gap_max := wall_gap_max) ∨
+    Waived ep SpecialConstruct
+by prove_wall_continuity(snap_tol := wall_snap_tol, gap_max := wall_gap_max)
+
+/-- Wall junctions must be cleanly aligned without protruding overshoots, accidental
+    face offsets, or wall/glazing intrusions into elevator shafts. -/
+theorem wall_junction_alignment_and_shaft_clearance [severity := error] :
+  ∀ f : Level, ∀ j : WallJunction f,
+    ¬HasOvershootStub j (min_stub := wall_overshoot_min, max_stub := wall_overshoot_max) ∧
+    ¬HasCollinearMisalignment j (min_off := wall_misalign_min, max_off := wall_misalign_max) ∧
+    ¬IntrudesShaft j (ElevatorShaft f)
+by prove_wall_alignment(
+  overshoot_min := wall_overshoot_min,
+  overshoot_max := wall_overshoot_max,
+  misalign_min  := wall_misalign_min,
+  misalign_max  := wall_misalign_max
+)
+
+/-- Enclosed spaces (excluding labeled MEP/pipe shafts) must be geometrically usable
+    (sufficient area & inscribed diameter), and parallel walls must not create narrow
+    unusable dead-space gaps. -/
+theorem enclosed_space_usability_and_wall_spacing [severity := warning] :
+  ∀ f : Level,
+    (∀ s : EnclosedSpace f,
+      IsMEPShaft s ∨ (Area s ≥ min_room_area ∧ InscribedDiam s ≥ min_room_inscribed_diam)) ∧
+    (∀ (w1, w2) : FacingParallelWalls f,
+      ClearGap w1 w2 ≥ min_wall_pair_gap ∨ IsWindowOrShaftGap w1 w2)
+by prove_space_usability(
+  min_area     := min_room_area,
+  min_diam     := min_room_inscribed_diam,
+  min_wall_gap := min_wall_pair_gap,
+  min_overlap  := min_wall_pair_overlap
+)
+
+-- ============================================================================
+-- 5. Domain C — Cross-Floor Core Alignment & CAD Publishing Hygiene
+-- ============================================================================
+
+/-- Wet cores (toilets/showers), elevators, and MEP vertical shafts should align
+    vertically across floors. -/
+theorem vertical_core_alignment [severity := warning] :
+  ∀ c : VerticalCore,
+    VerticalDrift c ≤ max_vertical_drift
+by prove_vertical_core_alignment(max_drift := max_vertical_drift)
+
+/-- Every DXF sheet must be meter-scaled ($INSUNITS = 6), zero audit errors,
+    zero A-ANNO-MASK white text masks, zero "下" stair labels, and closed wall hatches. -/
+theorem cad_hygiene_invariants [severity := error] :
+  ∀ f : Level,
+    InsUnits f = 6 ∧ AuditErrors f = 0 ∧ ¬HasAnnoMask f ∧
+    DownStairTextCount f = 0 ∧ StairHatchCount f = 0
+by prove_cad_hygiene(only_up := only_up_stair_arrow)
